@@ -238,11 +238,13 @@ def _candidates() -> list[str]:
         if not names:
             return [DEFAULT_MODEL]
 
-        # Fixed catalog order: 3.8-live -> native-audio (latest, then newest
-        # preview first) -> the rest.
+        # Fixed catalog order: 4-live -> 3.8-live -> native-audio (latest, then
+        # newest preview first) -> the rest.
         def rank(n: str) -> tuple:
-            if n == "models/gemini-3.8-live":
+            if n == "models/gemini-4-live":
                 return (0, 0)
+            if n == "models/gemini-3.8-live":
+                return (0, 1)
             if "native-audio-latest" in n:
                 return (1, 0)
             if "native-audio-preview" in n:
@@ -253,6 +255,19 @@ def _candidates() -> list[str]:
         return sorted(names, key=lambda n: (rank(n), n))
     except Exception:  # noqa: BLE001
         return [DEFAULT_MODEL]
+
+
+def _offered(candidates: list[str]) -> list[str]:
+    """Keep only models the picker may actually run.
+
+    `_candidates()` lists whatever the Live API reports; `live_model.choices`
+    is the curated set. Offering a model that `_load_settings()` will reject is
+    worse than not offering it — the user picks it and the session silently
+    falls back to the default.
+    """
+    allowed = set(_SETTINGS_SPEC["live_model"]["choices"])
+    kept = [n for n in candidates if n.replace("models/", "", 1) in allowed]
+    return kept or [DEFAULT_MODEL]
 
 
 async def _reader(ws) -> None:
@@ -506,7 +521,7 @@ TALK_TOOL = {
 async def config() -> dict:
     h = _load_resume()
     s = _load_settings()
-    return {"model": s["model"], "candidates": _candidates(), "resumable": bool(h.get("handle")),
+    return {"model": s["model"], "candidates": _offered(_candidates()), "resumable": bool(h.get("handle")),
             "show_transcript": s["show_transcript"], "show_log": s["show_log"]}
 
 
@@ -542,9 +557,10 @@ _SETTINGS_SPEC = {
     "grok_language": {"scope": "grok", "type": "enum", "choices": ["auto"] + _GROK_LANGS, "default": "auto",
                       "label": "Grok language", "description": "Transcription language hint (BCP-47). Auto works for most speech; pin it for short or accented turns."},
     "live_model": {"scope": "gemini", "type": "enum", "default": "gemini-3.8-live",
-                   "choices": ["gemini-3.8-live", "gemini-2.5-flash-native-audio-latest", "gemini-2.5-flash-native-audio-preview-12-2025",
+                   "choices": ["gemini-4-live", "gemini-3.8-live", "gemini-2.5-flash-native-audio-latest",
+                               "gemini-2.5-flash-native-audio-preview-12-2025",
                                "gemini-2.5-flash-native-audio-preview-09-2025", "gemini-3.1-flash-live-preview"],
-                   "label": "Live model", "description": "Default Gemini Live model."},
+                   "label": "Live model", "description": "Gemini Live model. Gemini 4 Live is newer and cheaper per audio minute; 3.8 Live is the long-standing default."},
     "voice": {"scope": "gemini", "type": "enum", "choices": sorted(_VOICE_NAMES), "default": "Puck",
               "label": "Voice", "description": "Gemini's speaking voice (30 HD prebuilt voices)."},
     "elevenlabs_model": {"scope": "elevenlabs", "type": "enum", "choices": ["eleven_realtime_v1_mini", "eleven_realtime_v1_max"],
