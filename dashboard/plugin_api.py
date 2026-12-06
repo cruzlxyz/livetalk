@@ -758,8 +758,37 @@ def _resample_16_to_24(pcm: bytes) -> bytes:
 XAI_HOST = "wss://api.x.ai/v1/realtime"
 
 
-def _xai_key() -> str:
-    return _env_value("XAI_API_KEY")
+def _xai_creds() -> tuple[str, str]:
+    """Return ``(bearer, source)`` for xAI — API key first, OAuth as the fallback.
+
+    Hermes keeps two xAI credential routes: a metered ``XAI_API_KEY`` and the
+    subscription ``xai-oauth`` grant created by ``hermes auth add xai-oauth``
+    (device code). ``hermes_cli.auth_xai.resolve_xai_http_credentials`` is
+    published plugin API and already knows both stores, so the plugin never
+    reads the OAuth token file itself. Default order there is OAuth-first, hence
+    ``prefer_api_key=True``: a real API key keeps billing on API credits, and the
+    subscription bearer is used when no key exists.
+
+    Returns ``("", "")`` when neither route holds a credential. Auth failures on
+    a stored-but-broken OAuth grant are swallowed here on purpose — the caller
+    then reports "no credential" instead of leaking token-store internals into
+    the HTTP-visible error.
+    """
+    try:
+        from hermes_cli.auth_xai import resolve_xai_http_credentials
+        creds = resolve_xai_http_credentials(prefer_api_key=True)
+        token = str(creds.get("api_key") or "").strip()
+        if token:
+            return token, str(creds.get("provider") or "xai")
+    except Exception:  # noqa: BLE001 - fall through to the env/scope route
+        pass
+    return _env_value("XAI_API_KEY"), "xai"
+
+
+def _xai_missing_error() -> str:
+    """Guidance for the two supported xAI auth routes (path-free)."""
+    return ("No xAI credential found — set XAI_API_KEY in Hermes Settings → Providers, "
+            "or sign in once with `hermes auth add xai-oauth`, then press Start again.")
 
 
 async def _grok_reader(ws) -> None:
@@ -829,9 +858,9 @@ async def _grok_reader(ws) -> None:
 
 async def _start_grok(body: dict | None = None) -> dict:
     import websockets
-    key = _xai_key()
+    key, xai_source = _xai_creds()
     if not key:
-        return {"ok": False, "error": _missing_key_error("XAI_API_KEY")}
+        return {"ok": False, "error": _xai_missing_error()}
     s = _load_settings()
     model = s["grok_model"]
     voice = s["grok_voice"]
@@ -893,7 +922,8 @@ async def _start_grok(body: dict | None = None) -> dict:
         _state["task"] = asyncio.create_task(_grok_reader(ws))
         _state["resumed"] = bool(resume_id)
         return {"ok": True, "model": model, "resumed": bool(resume_id),
-                "speak": s["spoken_answers"], "voice": voice, "provider": "grok"}
+                "speak": s["spoken_answers"], "voice": voice, "provider": "grok",
+                "auth": xai_source}
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "error": f"{type(exc).__name__}: {exc}"[:200]}
 
@@ -1380,6 +1410,16 @@ _KEY_ENV = {"gemini": ("GOOGLE_API_KEY", "GEMINI_API_KEY"),
 async def status() -> dict:
     provider = _load_settings()["provider"]
     names = _KEY_ENV.get(provider, _KEY_ENV["gemini"])
+    configured = any(bool(_env_value(n)) for n in names)
+    auth_mode = "api_key" if configured else ""
+    if provider == "grok" and not configured:
+        # xAI also accepts the Hermes-managed subscription grant (xai-oauth).
+        try:
+            token, source = _xai_creds()
+        except Exception:  # noqa: BLE001
+            token, source = "", ""
+        if token:
+            configured, auth_mode = True, source
     return {"session": _state["session"] or "idle", "model": _state["model"],
             "provider": provider, "api_key_env": names[0],
-            "api_key_configured": any(bool(_env_value(n)) for n in names)}
+            "api_key_configured": configured, "auth": auth_mode}

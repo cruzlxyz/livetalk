@@ -1,7 +1,7 @@
 name: livetalk
 label: Livetalk
-version: 2.4.0
-description: "Realtime duplex voice chat with your Hermes agent — Gemini Live, ElevenLabs Realtime and Grok Voice. A composer minibar; talk to your agent hands-free."
+version: 2.5.0
+description: "Realtime duplex voice chat with your Hermes agent — Gemini Live, ElevenLabs Realtime and Grok Voice (xAI API key or the Hermes xai-oauth login). A composer minibar; talk to your agent hands-free."
 manifest_version: 1
 kind: backend
 author: cruzlxyz
